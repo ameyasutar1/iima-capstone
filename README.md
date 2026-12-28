@@ -26,7 +26,8 @@ web/               built frontend, served by the app behind the login (not publi
 | `GEMINI_MODEL` | Optional. Which Gemini model to use; the default is the newest Flash model. |
 | `APP_USERNAME` | The shared username for the login screen. |
 | `APP_PASSWORD` | The shared password. Use 16 or more random characters. |
-| `SESSION_SECRET` | Optional. Signs the login cookie. If unset, a key is derived from the username and password, so changing the password signs everyone out. |
+| `GUEST_PASSWORD` | Optional. Turns on a second, guest account for visitors (username `guest`, or `GUEST_USERNAME`). |
+| `SESSION_SECRET` | Optional. Mixed into the cookie key. Each account's key also uses its own password, so changing a password signs out only that account. |
 
 There are no secrets in this repository. `.env` is git-ignored.
 
@@ -35,6 +36,8 @@ Until a database is connected, the site loads and reports `DATA MISSING`; `/api/
 ## Login
 
 Every page, file and API call needs a signed-in session: one shared username and password, set as `APP_USERNAME` and `APP_PASSWORD`. A session lasts 7 days in an HttpOnly cookie; `LOG OUT` (top right, or type `LOGOUT`) ends it. A wrong password costs a one-second wait. On Vercel the site serves nothing until both variables are set. Locally, with neither set, login is off.
+
+**Guest link.** With `GUEST_PASSWORD` set, a link to `/login?invite=<GUEST_PASSWORD>` opens the sign-in form already filled in with the guest account; the visitor presses Sign in. The link only fills the form, so crawlers that follow it never get a session. Treat the guest password as semi-public (it is in any page that links this way): change `GUEST_PASSWORD` and redeploy to cut guests off without touching the main login.
 
 ## Data the API reads
 

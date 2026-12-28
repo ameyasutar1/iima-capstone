@@ -3,8 +3,13 @@
 Credentials come from the server environment (Vercel secrets), never from the repo:
   APP_USERNAME    the shared username
   APP_PASSWORD    the shared password (use 16+ random characters)
-  SESSION_SECRET  optional; signs the cookie. If unset, a key is derived from the username and
-                  password, so changing the password logs everyone out.
+  GUEST_USERNAME  optional second account for visitors (default "guest" when GUEST_PASSWORD is set)
+  GUEST_PASSWORD  optional; turns the guest account on. A link to /login?invite=<GUEST_PASSWORD>
+                  opens the sign-in form already filled in; the visitor still presses Sign in, so
+                  crawlers that follow links never get a session. Change or remove it to cut off
+                  guests without touching the main login.
+  SESSION_SECRET  optional; mixed into the cookie key. Each account's key also includes its own
+                  username and password, so changing a password signs out only that account.
 
 On Vercel (VERCEL=1) the site refuses to serve anything until APP_USERNAME and APP_PASSWORD are set.
 Locally, with neither set, login is off so `uvicorn main:app --reload` works as before.
@@ -33,6 +38,20 @@ def _creds() -> tuple[str, str] | None:
     return (user, pw) if user and pw else None
 
 
+def _guest() -> tuple[str, str] | None:
+    pw = os.getenv("GUEST_PASSWORD", "")
+    return (os.getenv("GUEST_USERNAME", "") or "guest", pw) if pw else None
+
+
+def _accounts() -> dict[str, str]:
+    """username -> password for every account that may sign in (the owner first)."""
+    accounts = {}
+    for acct in (_creds(), _guest()):
+        if acct and acct[0] not in accounts:
+            accounts[acct[0]] = acct[1]
+    return accounts if _creds() else {}         # no main login, no guest login either
+
+
 def enabled() -> bool:
     return _creds() is not None
 
@@ -42,10 +61,8 @@ def _on_vercel() -> bool:
 
 
 def _key(user: str, pw: str) -> bytes:
-    secret = os.getenv("SESSION_SECRET")
-    if secret:
-        return hashlib.sha256(secret.encode()).digest()
-    return hashlib.sha256(f"corn-session|{user}|{pw}".encode()).digest()
+    secret = os.getenv("SESSION_SECRET", "")
+    return hashlib.sha256(f"corn-session|{secret}|{user}|{pw}".encode()).digest()
 
 
 def _sign(payload: str, key: bytes) -> str:
@@ -58,17 +75,18 @@ def make_cookie(user: str, pw: str) -> str:
 
 
 def valid_cookie(value: str | None) -> bool:
-    creds = _creds()
-    if not creds or not value or "." not in value:
+    accounts = _accounts()
+    if not accounts or not value or "." not in value:
         return False
     payload, sig = value.rsplit(".", 1)
-    if not hmac.compare_digest(sig, _sign(payload, _key(*creds))):
-        return False
     try:
         user, exp = base64.urlsafe_b64decode(payload.encode()).decode().rsplit("|", 1)
-        return user == creds[0] and int(exp) > time.time()
+        expires = int(exp)
     except (ValueError, UnicodeDecodeError):
         return False
+    if user not in accounts:
+        return False
+    return hmac.compare_digest(sig, _sign(payload, _key(user, accounts[user]))) and expires > time.time()
 
 
 def _same(a: str, b: str) -> bool:
@@ -102,9 +120,14 @@ async def guard(request: Request, call_next):
 
 
 @router.get("/login", include_in_schema=False)
-def login_page(request: Request, next: str = "/"):
+def login_page(request: Request, next: str = "/", invite: str = ""):
     if valid_cookie(request.cookies.get(COOKIE)):
         return RedirectResponse(_safe_next(next), status_code=303)
+    guest = _guest() if _creds() else None
+    if guest and invite and _same(invite, guest[1]):     # a valid invite link: fill the form in
+        return HTMLResponse(_page(next_path=_safe_next(next), user=guest[0], pw=guest[1],
+                                  note="Guest access: your sign-in details are filled in. Press Sign in."),
+                            headers={"Cache-Control": "no-store"})
     return HTMLResponse(_page(next_path=_safe_next(next)), headers={"Cache-Control": "no-store"})
 
 
@@ -112,14 +135,17 @@ def login_page(request: Request, next: str = "/"):
 async def login(request: Request):
     form = {k: v[0] for k, v in parse_qs((await request.body()).decode("utf-8", "replace")).items()}
     nxt = _safe_next(form.get("next"))
-    creds = _creds()
     user, pw = form.get("username", ""), form.get("password", "")
-    if not creds or not (_same(user, creds[0]) & _same(pw, creds[1])):
+    match = None
+    for name, secret in _accounts().items():            # check every account: same time either way
+        if _same(user, name) & _same(pw, secret):
+            match = (name, secret)
+    if match is None:
         await asyncio.sleep(1.0)                         # slows down password guessing
         return HTMLResponse(_page(next_path=nxt, error="Wrong username or password.", user=user),
                             status_code=401, headers={"Cache-Control": "no-store"})
     resp = RedirectResponse(nxt, status_code=303)
-    resp.set_cookie(COOKIE, make_cookie(*creds), max_age=MAX_AGE, httponly=True, samesite="lax",
+    resp.set_cookie(COOKIE, make_cookie(*match), max_age=MAX_AGE, httponly=True, samesite="lax",
                     secure=request.url.scheme == "https" or _on_vercel(), path="/")
     return resp
 
@@ -131,20 +157,24 @@ def logout():
     return resp
 
 
-def _page(next_path: str = "/", error: str = "", user: str = "", form: bool = True) -> str:
+def _page(next_path: str = "/", error: str = "", user: str = "", form: bool = True,
+          pw: str = "", note: str = "") -> str:
     err = f'<p class="err">{html.escape(error)}</p>' if error else ""
+    err += f'<p class="note">{html.escape(note)}</p>' if note else ""
+    pw_value = f' value="{html.escape(pw)}"' if pw else ""
     body = f"""
       <form method="post" action="/login" autocomplete="on">
         <input type="hidden" name="next" value="{html.escape(next_path)}">
         <label>USERNAME<input name="username" value="{html.escape(user)}" autocomplete="username"
-               autocapitalize="none" spellcheck="false" required autofocus></label>
-        <label>PASSWORD<input name="password" type="password" autocomplete="current-password" required></label>
-        <button type="submit">SIGN IN &lt;GO&gt;</button>
+               autocapitalize="none" spellcheck="false" required{"" if pw else " autofocus"}></label>
+        <label>PASSWORD<input name="password" type="password" autocomplete="current-password"{pw_value} required></label>
+        <button type="submit"{" autofocus" if pw else ""}>SIGN IN &lt;GO&gt;</button>
       </form>""" if form else ""
     return f"""<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
 <title>CORN terminal: sign in</title>
 <style>
   :root {{ --bg:#000; --bg2:#0a0e14; --panel:#11161f; --border:#262f3d; --text:#d7dee8; --muted:#7d8796;
@@ -165,6 +195,7 @@ def _page(next_path: str = "/", error: str = "", user: str = "", form: bool = Tr
             padding:11px; cursor:pointer; letter-spacing:.06em; }}
   button:hover {{ background:var(--amber); color:#000; }}
   .err {{ margin:0; padding:10px 16px 0; color:var(--red); }}
+  .note {{ margin:0; padding:12px 16px 0; color:var(--amber); }}
   .foot {{ padding:0 16px 14px; color:var(--muted); font-size:11px; }}
 </style></head>
 <body><main class="box">
