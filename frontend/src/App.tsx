@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useApi, type Correlation, type Nat, type Overview as Ov, type StateRow } from "./api";
+import { toLogin, useApi, type Correlation, type Nat, type Overview as Ov, type StateRow } from "./api";
 import { Chat } from "./components/Chat";
 import { Status } from "./components/ui";
 import { isPhone, usePhone } from "./mobile";
@@ -31,9 +31,10 @@ function useClock() {
 }
 
 function useHealth() {
-  const [h, setH] = useState<{ ok: boolean; images?: number; built?: string }>({ ok: false });
+  const [h, setH] = useState<{ ok: boolean; images?: number; built?: string; login?: boolean }>({ ok: false });
   useEffect(() => {
-    const ping = () => fetch("/api/health").then((r) => r.json()).then((j) => setH({ ok: !!j.ok, images: j.images, built: j.built }))
+    const ping = () => fetch("/api/health").then((r) => { if (r.status === 401) toLogin(); return r.json(); })
+      .then((j) => setH({ ok: !!j.ok, images: j.images, built: j.built, login: !!j.login }))
       .catch(() => setH({ ok: false }));
     ping();
     const t = setInterval(ping, 30000);
@@ -78,6 +79,7 @@ export default function App() {
   const execute = (raw: string) => {
     const toks = raw.toUpperCase().replace(/<GO>/g, "").trim().split(/\s+/).filter(Boolean);
     if (!toks.length) return;
+    if (toks.length === 1 && (toks[0] === "LOGOUT" || toks[0] === "EXIT")) { window.location.href = "/logout"; return; }
     if (toks.length === 1 && (toks[0] === "AI" || toks[0] === "CHAT")) { setChat((c) => !c); setMsg("AI <GO>"); setCmd(""); return; }
     const v = toks.find((t) => VIEWS.some((x) => x.code === t)) as View | undefined;
     const yTok = toks.find((t) => /^\d{2}$|^\d{4}$/.test(t));
@@ -126,6 +128,7 @@ export default function App() {
           <span className="amber">{now.toLocaleTimeString("en-GB")}</span>
           <span className="muted">UTC {now.toISOString().slice(11, 19)}</span>
         </div>
+        {health.login && <a className="out-btn" href="/logout" title="Sign out of the CORN terminal">LOG OUT</a>}
       </header>
       <nav className="fkeys">
         {VIEWS.map((v) => (
@@ -176,6 +179,7 @@ function Help() {
     ["F6 / STATE", "The 12 Corn Belt states: forecast vs USDA, RMS miss by state"],
     ["F7 / MAP", "Every corn county on a US map or a globe you can rotate: hover for production, forecast, track record and weather; click to pin the county's full story and correlation matrix"],
     ["F9 / AI", "AI analyst on the right (full screen on a phone; Gemini): ask about what is on screen; it can look up any year, county or state. Key: GEMINI_API_KEY on the server"],
+    ["LOGOUT", "Sign out (also the LOG OUT button top right); you stay signed in for 7 days otherwise"],
     ["PHONE", "Swipe the function bar sideways for more screens; AI is pinned on its right. On the map, tap a county: its card is below the map."],
     ["2012", "Open the 2012 year story (2-digit works: 12)"],
     ["2012 IMG / 2012 MAP", "Year + function"],

@@ -5,5 +5,5 @@ import react from "@vitejs/plugin-react";
 export default defineConfig({
   plugins: [react()],
   server: { port: 5174, proxy: { "/api": "http://127.0.0.1:8010" } },
-  build: { outDir: "../public", emptyOutDir: true, chunkSizeWarningLimit: 1500 },   // Vercel serves public/
+  build: { outDir: "../web", emptyOutDir: true, chunkSizeWarningLimit: 1500 },   // FastAPI serves web/ behind the login
 });

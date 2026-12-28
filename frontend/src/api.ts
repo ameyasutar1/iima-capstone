@@ -59,7 +59,13 @@ export type ImageMeta = {
   baseline: string | null; bytes: number;
 };
 
+/** Session expired or never signed in: back to the server's login page, then here again. */
+export function toLogin() {
+  window.location.href = `/login?next=${encodeURIComponent(location.pathname + location.search)}`;
+}
+
 async function parse<T>(r: Response): Promise<T> {
+  if (r.status === 401) { toLogin(); throw new Error("login required"); }
   if (!r.ok) {
     const body = await r.json().catch(() => ({ detail: r.statusText }));
     throw new Error(typeof body.detail === "string" ? body.detail : JSON.stringify(body.detail));

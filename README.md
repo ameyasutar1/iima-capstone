@@ -11,9 +11,9 @@ The layout follows Vercel's [FastAPI example](https://github.com/vercel/examples
 ```
 main.py            Vercel entrypoint: exposes the FastAPI `app`
 pyproject.toml     Python dependencies (.python-version: 3.12)
-backend/app/       API: main.py (routes), store.py (Postgres), chat.py (Gemini analyst)
+backend/app/       API: main.py (routes), auth.py (login), store.py (Postgres), chat.py (Gemini analyst)
 frontend/          React + Vite + ECharts source
-public/            built frontend (Vercel serves it from its CDN)
+web/               built frontend, served by the app behind the login (not public/, which Vercel's CDN serves to anyone)
 .env.example       the environment variables; copy to .env for local runs
 ```
 
@@ -24,10 +24,17 @@ public/            built frontend (Vercel serves it from its CDN)
 | `POSTGRES_URL` | Postgres connection URL. Vercel's Supabase integration sets it. `DATABASE_URL`, or `PG_HOST` / `PG_PORT` / `PG_USER` / `PG_PASSWORD` / `PG_DB`, also work. |
 | `GEMINI_API_KEY` | Google Gemini key for the AI analyst. It never reaches the browser. |
 | `GEMINI_MODEL` | Optional. Which Gemini model to use; the default is the newest Flash model. |
+| `APP_USERNAME` | The shared username for the login screen. |
+| `APP_PASSWORD` | The shared password. Use 16 or more random characters. |
+| `SESSION_SECRET` | Optional. Signs the login cookie. If unset, a key is derived from the username and password, so changing the password signs everyone out. |
 
 There are no secrets in this repository. `.env` is git-ignored.
 
 Until a database is connected, the site loads and reports `DATA MISSING`; `/api/health` says the database is not configured.
+
+## Login
+
+Every page, file and API call needs a signed-in session: one shared username and password, set as `APP_USERNAME` and `APP_PASSWORD`. A session lasts 7 days in an HttpOnly cookie; `LOG OUT` (top right, or type `LOGOUT`) ends it. A wrong password costs a one-second wait. On Vercel the site serves nothing until both variables are set. Locally, with neither set, login is off.
 
 ## Data the API reads
 
@@ -43,7 +50,7 @@ The schema comes from the corn pipeline, which is not part of this repo:
 python -m venv .venv && . .venv/bin/activate
 pip install fastapi "uvicorn[standard]" httpx pydantic "psycopg[binary]"
 cp .env.example .env                  # fill in Postgres and, optionally, Gemini
-(cd frontend && npm ci && npm run build)   # writes public/
+(cd frontend && npm ci && npm run build)   # writes web/
 uvicorn main:app --reload --port 8010      # http://127.0.0.1:8010
 ```
 
@@ -52,9 +59,9 @@ For frontend work, run `cd frontend && npm run dev` (port 5174). It sends `/api`
 ## Deploy on Vercel
 
 1. In Vercel, import this GitHub repo. Vercel detects FastAPI from `main.py`; no build settings are needed.
-2. Add the environment variables: connect Supabase from Vercel's integrations (this sets `POSTGRES_URL`) and add `GEMINI_API_KEY`.
+2. Add the environment variables: connect Supabase from Vercel's integrations (this sets `POSTGRES_URL`), then add `GEMINI_API_KEY`, `APP_USERNAME` and `APP_PASSWORD`.
 3. Load the three tables above into the Supabase database, then redeploy.
 
-`public/` is committed already built, so Vercel needs no Node build step. After changing the frontend, run `npm run build` in `frontend/` and commit `public/`.
+`web/` is committed already built, so Vercel needs no Node build step. After changing the frontend, run `npm run build` in `frontend/` and commit `web/`.
 
 The phone layout is built in: the function bar swipes sideways, the AI analyst opens full-screen, and on maps you tap a county to pick it.

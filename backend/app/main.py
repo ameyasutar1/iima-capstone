@@ -2,7 +2,8 @@
 JSON from app.terminal_files (written by the corn pipeline), satellite pictures from media.images.
 
 Run locally:  uvicorn main:app --reload --port 8010   (from the repo root; see README)
-On Vercel, main.py at the repo root exposes `app`; the built frontend in public/ is served by Vercel's CDN.
+On Vercel, main.py at the repo root exposes `app`. The built frontend lives in web/ (not public/, which Vercel's
+CDN would serve without a login), so every page, asset and API call passes the login check in auth.py.
 """
 import re
 import time
@@ -14,15 +15,17 @@ from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from . import store
+from . import auth, store
 from .chat import router as chat_router
 
 ROOT = Path(__file__).resolve().parents[2]
-DIST = ROOT / "public"                       # frontend build output (frontend: npm run build)
+DIST = ROOT / "web"                          # frontend build output (frontend: npm run build)
 
 app = FastAPI(title="CORN terminal API", version="2.0")
 app.add_middleware(GZipMiddleware, minimum_size=2000)
 app.include_router(chat_router)              # /api/chat: Gemini analyst (key stays server-side)
+app.include_router(auth.router)              # /login, /logout
+app.middleware("http")(auth.guard)          # outermost: nothing is served without a session
 
 
 @app.exception_handler(psycopg.OperationalError)
@@ -50,7 +53,8 @@ def health():
         return {"ok": False, "source": "postgres", "database": "unreachable or not loaded yet"}
     h = store.health()
     ov = store.obj("overview.json") or {}
-    return {"ok": all(f in have for f in need), "source": "postgres", "files": {f: f in have for f in need},
+    return {"ok": all(f in have for f in need), "source": "postgres", "login": auth.enabled(),
+            "files": {f: f in have for f in need},
             "images": h["images"], "built": ov.get("built"), "current_run": h["current_run"],
             "ms": round((time.perf_counter() - t0) * 1000, 1)}
 
@@ -131,5 +135,5 @@ def home():
     return HTMLResponse("<h1>CORN terminal API</h1><p>Frontend not built. API docs: <a href='/docs'>/docs</a></p>")
 
 
-if DIST.exists():                            # local runs; on Vercel the CDN serves public/ first
+if DIST.exists():                            # served behind the login (see auth.guard)
     app.mount("/", StaticFiles(directory=DIST, html=True), name="frontend")
