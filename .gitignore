@@ -1,0 +1,22 @@
+.vercel
+*.log
+*.pyc
+__pycache__
+
+# Secrets and environments: never commit
+.env
+.env.*
+!.env.example
+.venv
+env/
+venv/
+ENV/
+
+# Frontend
+frontend/node_modules/
+frontend/dist/
+
+# OS / editor
+.DS_Store
+.idea/
+.vscode/
